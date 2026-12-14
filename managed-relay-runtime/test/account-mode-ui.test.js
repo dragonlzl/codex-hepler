@@ -59,7 +59,16 @@ test('model synchronization follows proxy connection, custom catalog and account
   state.modelCatalog.enabled = true;
   ui.renderControls();
   assert.equal(element('#model-sync').disabled, false);
-  assert.match(element('#model-sync-status').textContent, /已接入模型同步/);
+  assert.match(element('#model-sync-status').textContent, /尚未收到客户端读取请求/);
+  state.modelCatalog.readerState = 'ready';
+  state.modelCatalog.models = ['gpt-6.2-sol', 'gpt-6.2-astra'];
+  state.modelCatalog.clientVersion = '0.169.0';
+  ui.renderControls();
+  assert.match(element('#model-sync-status').textContent, /已成功提供 2 个模型（客户端 0.169.0）/);
+  state.modelCatalog.readerState = 'failed';
+  state.modelCatalog.error = 'upstream unavailable';
+  ui.renderControls();
+  assert.match(element('#model-sync-status').textContent, /读取模型目录失败：upstream unavailable/);
   state.modelCatalog = { available: false, blockedReason: 'custom catalog' };
   ui.renderControls();
   assert.equal(element('#model-sync').disabled, true);
@@ -68,6 +77,18 @@ test('model synchronization follows proxy connection, custom catalog and account
   ui.renderControls();
   assert.equal(element('#model-sync').disabled, true);
   assert.match(element('#model-sync-status').textContent, /官方/);
+});
+
+test('updated page distinguishes an old server from an installation not yet enabled on this device', () => {
+  const { ui, state, element } = setup({ available: true, mode: 'relay' });
+  state.proxyInstalled = true;
+  ui.renderControls();
+  assert.equal(element('#model-sync').disabled, true);
+  assert.match(element('#model-sync-status').textContent, /停止并重新启动管理服务/);
+  state.modelCatalog = { available: true, enabled: false };
+  ui.renderControls();
+  assert.equal(element('#model-sync').disabled, false);
+  assert.match(element('#model-sync-status').textContent, /此设备尚未启用模型目录/);
 });
 
 test('official mode enables App and CLI without proxy or relay selection while keeping list management', () => {

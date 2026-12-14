@@ -117,7 +117,7 @@ async function start(options = {}) {
     record({ event: 'relay_request', ...entry });
     autoSwitch.observe(entry);
   }, options.timeoutMs, outbound, options.connectTimeoutMs, entry => record({ event: 'relay_request_started', ...entry }),
-  async () => (await holder.catalog.snapshot()).catalog);
+  clientVersion => holder.catalog.serve(clientVersion));
   const lockReason = '当前目录由环境变量或启动参数指定，不能在页面修改。';
   const status = async () => {
     const intelligence = holder.intelligence;
@@ -130,7 +130,7 @@ async function start(options = {}) {
     const officialNetwork = current.accountSwitch?.mode === 'official'
       ? await readOfficialNetwork(officialNetworkMode)
       : { mode: officialNetworkMode, source: 'inactive', proxyUrl: '', label: '官方模式未启用' };
-    return { ...current, home: displayHome,
+    return { ...current, modelCatalog: { ...current.modelCatalog, ...await holder.catalog.readerStatus() }, home: displayHome,
       homeSource, homeLocked, settingsPath: displayPath(settingsFile),
       configPath: displayPath(paths.configFile), codexAppPath: appPath || null, appPathSource, appPathLocked,
       launch,

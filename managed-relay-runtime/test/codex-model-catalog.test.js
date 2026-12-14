@@ -151,6 +151,28 @@ test('native catalog endpoint follows route changes and leaves ordinary models f
   assert.ok(!status.includes('fake-key-a') && !status.includes('fake-key-b'));
 });
 
+test('sync success does not claim a client read and reader status follows the current route', async t => {
+  const f = await fixture(t);
+  await f.store.install('A');
+  assert.equal((await f.sync()).response.status, 200);
+  assert.equal((await f.app.status()).modelCatalog.readerState, 'unread');
+  const endpoint = catalogUrl(f.app.proxyUrl);
+  assert.equal((await fetch(endpoint + '?client_version=0.169.0-alpha.11.1')).status, 200);
+  const status = (await f.app.status()).modelCatalog;
+  assert.equal(status.readerState, 'ready');
+  assert.equal(status.clientVersion, '0.169.0-alpha.11.1');
+  assert.deepEqual(status.models, ['gpt-6.2-sol', 'gpt-6.2-astra']);
+  await f.store.select('B', 'proxy');
+  assert.equal((await f.app.status()).modelCatalog.readerState, 'unread');
+  f.setHandler((req, res) => { res.writeHead(403); res.end('private-key-in-error'); });
+  assert.equal((await fetch(endpoint + '?client_version=private-key-in-query')).status, 403);
+  const failed = (await f.app.status()).modelCatalog;
+  assert.equal(failed.readerState, 'failed');
+  assert.equal(failed.clientVersion, null);
+  assert.match(failed.error, /HTTP 403/);
+  assert.ok(!JSON.stringify(failed).includes('private-key'));
+});
+
 test('cache coalesces concurrent fetches, expires, and separates credentials on the same URL', async t => {
   const f = await fixture(t);
   let now = 0, entry = f.keys[0];

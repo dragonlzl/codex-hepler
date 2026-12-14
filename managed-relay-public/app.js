@@ -392,9 +392,14 @@ function renderControls() {
   modelSyncButton.disabled = officialMode() || busy || networkBusy || !loaded || state.writeBlocked || !state.proxyInstalled || !state.modelCatalog?.available;
   modelSyncButton.setAttribute('aria-busy', String(busy));
   document.querySelector('#model-sync-status').textContent = officialMode() ? '官方账号的模型由 Codex 管理。'
-    : state.modelCatalog?.blockedReason || (state.modelCatalog?.enabled
-      ? '已接入模型同步；换站后重新打开 Codex 模型选择器，或点击同步刷新。'
-      : '接入本地代理后，点击同步获取当前中转支持的 Codex 模型；首次同步后需重启 Codex。');
+    : !Object.hasOwn(state, 'modelCatalog') ? '当前管理服务尚未加载模型同步功能。请停止并重新启动管理服务，然后刷新本页。'
+      : state.modelCatalog.blockedReason || (!state.proxyInstalled
+        ? '先接入本地代理，再同步当前中转支持的 Codex 模型。'
+        : !state.modelCatalog.enabled ? '此设备尚未启用模型目录。请点击“同步 Codex 模型”，随后完整退出并重启 Codex。'
+          : state.modelCatalog.readerState === 'failed' ? '客户端读取模型目录失败：' + state.modelCatalog.error
+            : state.modelCatalog.readerState === 'ready'
+              ? `模型目录已成功提供 ${state.modelCatalog.models.length} 个模型` + (state.modelCatalog.clientVersion ? `（客户端 ${state.modelCatalog.clientVersion}）` : '') + '。换站后重新打开 Codex 模型选择器，或点击同步刷新。'
+              : '已写入模型目录配置，尚未收到客户端读取请求。请完整退出并重启 Codex；仍无请求时，检查 Codex 是否使用本页的配置目录，以及客户端版本是否支持模型目录。');
   installButton.hidden = viewMode !== 'proxy';
   installButton.setAttribute('aria-busy', String(busy));
   installButton.textContent = busy ? '正在处理…' : state.proxyInstalled ? '重新接入本地代理' : '接入本地代理';

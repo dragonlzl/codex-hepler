@@ -54,6 +54,7 @@ class CodexModelCatalog {
     this.maxBytes = options.maxBytes ?? 2 * 1024 * 1024;
     this.cache = new Map();
     this.pending = new Map();
+    this.readers = new Map();
     this.controllers = new Set();
     this.closed = false;
   }
@@ -133,10 +134,40 @@ class CodexModelCatalog {
     return { catalog: cached.catalog, routeKey: key };
   }
 
+  async serve(clientVersion) {
+    const key = routeKey(await this.store.activeEntry());
+    const record = {
+      lastReadAt: new Date(this.clock()).toISOString(),
+      clientVersion: typeof clientVersion === 'string' && /^\d+\.\d+\.\d+(?:[-.][a-zA-Z0-9]+)*$/.test(clientVersion) && clientVersion.length <= 64 ? clientVersion : null,
+    };
+    const remember = result => {
+      if (this.closed) return;
+      this.readers.delete(key);
+      this.readers.set(key, { ...record, ...result });
+      if (this.readers.size > 16) this.readers.delete(this.readers.keys().next().value);
+    };
+    try {
+      const { catalog, routeKey: servedKey } = await this.snapshot();
+      if (servedKey !== key) throw failure('中转配置已切换，请重新同步或打开模型选择器。', 409);
+      remember({ readerState: 'ready', models: catalog.models.filter(model => model.visibility === 'list').map(model => model.slug), error: null });
+      return catalog;
+    } catch (error) {
+      remember({ readerState: 'failed', models: [], error: error.status ? error.message : '无法读取 Codex 模型目录。' });
+      throw error;
+    }
+  }
+
+  async readerStatus() {
+    const empty = { readerState: 'unread', lastReadAt: null, clientVersion: null, models: [], error: null };
+    try { return this.readers.get(routeKey(await this.store.activeEntry())) || empty; }
+    catch { return empty; }
+  }
+
   close() {
     this.closed = true;
     for (const controller of this.controllers) controller.abort();
     this.cache.clear();
+    this.readers.clear();
   }
 }
 

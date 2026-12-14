@@ -43,7 +43,7 @@ function createProxy(store, observe = () => {}, timeoutMs = 120000, outbound, co
     if (getCatalog && pathname === CATALOG_SUFFIX) {
       req.resume();
       if (req.method !== 'GET') { sendError(res, 405, '模型目录仅支持 GET。'); return; }
-      Promise.resolve().then(getCatalog).then(catalog => {
+      Promise.resolve().then(() => getCatalog(new URL(req.url, 'http://localhost').searchParams.get('client_version'))).then(catalog => {
         if (res.destroyed) return;
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
         res.end(JSON.stringify(catalog));
