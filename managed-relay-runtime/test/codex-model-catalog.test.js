@@ -274,3 +274,63 @@ test('installed Codex model/list reads 6.2 and its reasoning options from the re
   assert.ok(models.find(model => model.model === 'gpt-6.2-sol').supportedReasoningEfforts.some(level => level.reasoningEffort === 'max'));
   assert.equal(f.calls.length, 1);
 });
+
+test('bundled gpt-6.3-astra resists missing, 0.180.0-clobbered, malformed, or truncated models_cache.json', async t => {
+  const f = await fixture(t);
+  f.setHandler((req, res) => {
+    res.end(JSON.stringify({ data: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra'].map(id => ({ id })) }));
+  });
+  const catalog = new CodexModelCatalog(f.home, { activeEntry: async () => f.keys[0] }, direct(), { cacheMs: 0 });
+  t.after(() => catalog.close());
+
+  const cachePath = path.join(f.home, 'models_cache.json');
+  const staleModel = metadata.find(model => model.slug === 'gpt-6.2-sol');
+  const scenarios = [
+    // 1. models_cache.json absent
+    async () => { await fs.rm(cachePath, { force: true }); },
+    // 2. Overwritten by Codex Desktop 0.180.0 without gpt-6.3-astra
+    async () => {
+      await fs.writeFile(cachePath, JSON.stringify({
+        fetched_at: '2026-12-26T06:55:19Z',
+        client_version: '0.180.0',
+        models: [staleModel],
+      }));
+    },
+    // 3. Truncated / half-written invalid JSON
+    async () => { await fs.writeFile(cachePath, '{"fetched_at":"2026-12-26T06:55:19Z","models":[{"slug":'); },
+    // 4. Null / malformed model entries inside models_cache.json
+    async () => { await fs.writeFile(cachePath, JSON.stringify({ client_version: '0.180.0', models: [null, {}, { slug: 'gpt-6.3-astra', supported_reasoning_levels: [] }] })); },
+  ];
+
+  for (const setup of scenarios) {
+    await setup();
+    const { catalog: result } = await catalog.snapshot({ force: true });
+    assert.deepEqual(slugs(result), ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra']);
+    const astra = result.models.find(model => model.slug === 'gpt-6.3-astra');
+    assert.ok(astra, 'gpt-6.3-astra must always be returned');
+    assert.ok(astra.supported_reasoning_levels.length >= 6);
+    assert.ok(astra.supported_reasoning_levels.some(level => level.effort === 'persistent'));
+    assert.ok(astra.model_messages?.persistent_turn_budget);
+    assert.equal(astra.context_window, 272000);
+  }
+});
+
+test('non-bundled cached models survive subsequent models_cache.json clobbering without self-locking', async t => {
+  const f = await fixture(t);
+  const futureModel = { ...metadata.find(model => model.slug === 'gpt-6.3-astra'), slug: 'gpt-6.4-preview', display_name: 'GPT-6.4-Preview' };
+  f.setHandler((req, res) => {
+    res.end(JSON.stringify({ data: ['gpt-6.4-preview', 'gpt-6.3-astra'].map(id => ({ id })) }));
+  });
+  const catalog = new CodexModelCatalog(f.home, { activeEntry: async () => f.keys[0] }, direct(), { cacheMs: 0 });
+  t.after(() => catalog.close());
+
+  const cachePath = path.join(f.home, 'models_cache.json');
+  await fs.writeFile(cachePath, JSON.stringify({ client_version: '0.181.0', models: [futureModel] }));
+  const first = await catalog.snapshot({ force: true });
+  assert.deepEqual(slugs(first.catalog), ['gpt-6.3-astra', 'gpt-6.4-preview']);
+
+  // Simulate racing client clobbering models_cache.json without gpt-6.4-preview
+  await fs.writeFile(cachePath, JSON.stringify({ client_version: '0.180.0', models: [] }));
+  const second = await catalog.snapshot({ force: true });
+  assert.deepEqual(slugs(second.catalog), ['gpt-6.3-astra', 'gpt-6.4-preview']);
+});

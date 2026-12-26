@@ -3,6 +3,7 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const { createHash } = require('node:crypto');
+const BUNDLED_PATH = path.join(__dirname, 'assets', 'codex-models.json');
 const bundled = require('./assets/codex-models.json');
 
 const CATALOG_SUFFIX = '/codex/models';
@@ -56,18 +57,46 @@ class CodexModelCatalog {
     this.pending = new Map();
     this.readers = new Map();
     this.controllers = new Set();
+    this.bundledCache = null;
+    this.seenCacheModels = new Map();
     this.closed = false;
   }
 
+  async loadBundled() {
+    try {
+      const stat = await fs.stat(BUNDLED_PATH);
+      if (this.bundledCache && this.bundledCache.mtimeMs === stat.mtimeMs && this.bundledCache.size === stat.size) {
+        return this.bundledCache.models;
+      }
+      if (stat.size <= 8 * 1024 * 1024) {
+        const parsed = JSON.parse(await fs.readFile(BUNDLED_PATH, 'utf8'));
+        const models = Array.isArray(parsed?.models) ? parsed.models.filter(compatible) : [];
+        if (models.length > 0) {
+          this.bundledCache = { mtimeMs: stat.mtimeMs, size: stat.size, models };
+          return models;
+        }
+      }
+    } catch { /* Fall back to the last valid or startup bundled catalog. */ }
+    return this.bundledCache?.models || (Array.isArray(bundled?.models) ? bundled.models.filter(compatible) : []);
+  }
+
   async metadata() {
-    const models = new Map(bundled.models.map(model => [model.slug, model]));
+    const models = new Map((await this.loadBundled()).map(model => [model.slug, model]));
     try {
       const file = path.join(this.home, 'models_cache.json');
       if ((await fs.stat(file)).size <= 8 * 1024 * 1024) {
         const cached = JSON.parse(await fs.readFile(file, 'utf8'));
-        for (const model of cached.models || []) if (!models.has(model.slug) && compatible(model)) models.set(model.slug, model);
+        for (const model of Array.isArray(cached?.models) ? cached.models : []) {
+          if (compatible(model) && !models.has(model.slug)) {
+            models.set(model.slug, model);
+            this.seenCacheModels.set(model.slug, model);
+          }
+        }
       }
     } catch { /* An absent or damaged optional cache does not replace the bundled catalog. */ }
+    for (const [slug, model] of this.seenCacheModels) {
+      if (!models.has(slug)) models.set(slug, model);
+    }
     return [...models.values()];
   }
 
@@ -168,6 +197,7 @@ class CodexModelCatalog {
     for (const controller of this.controllers) controller.abort();
     this.cache.clear();
     this.readers.clear();
+    this.seenCacheModels.clear();
   }
 }
 
